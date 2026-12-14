@@ -94,12 +94,13 @@ async function exists(p) {
   }
 }
 
-async function exportMacKeynote(pptxPath, slidesDir) {
+async function exportMacKeynote(pptxPath, slidesDir, appPath = '/Applications/Keynote.app') {
+  const escapedApp = appPath.replace(/"/g, '\\"');
   const script = `
 on run argv
   set pptxFile to POSIX file (item 1 of argv)
   set outFolder to POSIX file (item 2 of argv)
-  tell application "Keynote"
+  tell application "${escapedApp}"
     set doc to open pptxFile
     export doc to outFolder as slide images with properties {image format:PNG}
     close doc saving no
@@ -353,12 +354,28 @@ export async function exportSlides({
 
   // Strategy 2: macOS native Keynote / Microsoft PowerPoint via AppleScript
   if (process.platform === 'darwin') {
+    const keynoteCandidates = [
+      '/Applications/Keynote.app',
+      '/Applications/Keynote Creator Studio.app',
+    ];
+    let detectedKeynotePath = null;
+    for (const candidate of keynoteCandidates) {
+      if (await exists(candidate)) {
+        detectedKeynotePath = candidate;
+        break;
+      }
+    }
+
     const macStrategies = [
-      {
-        name: 'macos-keynote',
-        appPath: '/Applications/Keynote.app',
-        fn: exportMacKeynote,
-      },
+      ...(detectedKeynotePath
+        ? [
+            {
+              name: 'macos-keynote',
+              appPath: detectedKeynotePath,
+              fn: (p, d) => exportMacKeynote(p, d, detectedKeynotePath),
+            },
+          ]
+        : []),
       {
         name: 'macos-powerpoint',
         appPath: '/Applications/Microsoft PowerPoint.app',
