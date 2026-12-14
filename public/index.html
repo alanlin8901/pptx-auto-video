@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PPTX Auto Video — 逐字稿配音與 1080p MP4 工具</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">🎬</span>
+      <div>
+        <h1>PPTX Auto Video</h1>
+        <p>既有 .pptx 上逐字稿 → 免費台灣 AI 配音 → 1080p MP4</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <select id="fileSelect" class="select-input" title="選擇簡報檔案"></select>
+      <label class="btn btn-secondary upload-btn">
+        上傳 .pptx
+        <input type="file" id="fileUpload" accept=".pptx" hidden />
+      </label>
+      <button id="btnExportSlides" class="btn btn-secondary">匯出投影片預覽</button>
+      <button id="btnAiDraftTop" class="btn btn-ai">✨ AI 自動產生逐字稿</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <section class="panel ai-panel">
+        <h2>✨ AI 自動看圖產生逐字稿</h2>
+
+        <div class="field">
+          <label for="aiProviderSelect">AI 視覺模型服務</label>
+          <select id="aiProviderSelect" class="select-input">
+            <option value="gemini">Google Gemini（免費額度，推薦）</option>
+            <option value="openai">OpenAI / 相容 API（含 Ollama 本機）</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="aiApiKeyInput">
+            API Key <span id="aiKeyStatus" class="key-hint"></span>
+          </label>
+          <input type="password" id="aiApiKeyInput" placeholder="貼上 API Key（只存於本機瀏覽器）" autocomplete="off" />
+        </div>
+
+        <details class="advanced-ai">
+          <summary>進階設定（模型 / 風格 / 本機 Ollama）</summary>
+          <div class="field" style="margin-top: 10px;">
+            <label for="aiModelInput">模型名稱（留空用預設）</label>
+            <input type="text" id="aiModelInput" placeholder="gemini-2.5-flash" />
+          </div>
+          <div class="field" id="aiBaseUrlWrap" hidden>
+            <label for="aiBaseUrlInput">API Base URL（Ollama 可填 http://127.0.0.1:11434/v1）</label>
+            <input type="text" id="aiBaseUrlInput" placeholder="https://api.openai.com/v1" />
+          </div>
+          <div class="field">
+            <label for="aiStyleSelect">旁白風格</label>
+            <select id="aiStyleSelect" class="select-input">
+              <option value="teaching">教學導覽（專業親切，預設）</option>
+              <option value="concise">簡潔重點（快速摘要）</option>
+              <option value="storytelling">生動說書（活潑互動）</option>
+            </select>
+          </div>
+        </details>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="aiOnlyEmptyCheckbox" checked />
+          僅自動補寫「空白」的頁面（保留已寫好的）
+        </label>
+
+        <button id="btnAiDraft" class="btn btn-ai" style="width: 100%;">✨ AI 自動產生逐字稿</button>
+      </section>
+
+      <section class="panel">
+        <h2>🎙️ 語音與轉檔設定</h2>
+
+        <div class="field">
+          <label for="voiceSelect">台灣中文語音（免費 Edge TTS）</label>
+          <select id="voiceSelect" class="select-input"></select>
+        </div>
+
+        <div class="field">
+          <label for="rateRange">語速：<strong id="rateLabel">+0%</strong></label>
+          <input type="range" id="rateRange" min="-30" max="50" step="5" value="0" />
+          <div class="range-ticks"><span>-30% 較慢</span><span>0% 標準</span><span>+50% 較快</span></div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="padStartInput">頁首緩衝（秒）</label>
+            <input type="number" id="padStartInput" min="0" max="5" step="0.1" value="0.3" />
+          </div>
+          <div class="field">
+            <label for="padEndInput">頁尾緩衝（秒）</label>
+            <input type="number" id="padEndInput" min="0" max="5" step="0.1" value="0.5" />
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="silentInput">無旁白頁停留（秒）</label>
+            <input type="number" id="silentInput" min="0.5" max="30" step="0.5" value="2.5" />
+          </div>
+          <div class="field">
+            <label for="volumeInput">音量調整</label>
+            <input type="text" id="volumeInput" value="+0%" placeholder="+0%" />
+          </div>
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="srtCheckbox" checked />
+          同步輸出 `.srt` 字幕檔
+        </label>
+
+        <div class="btn-stack">
+          <button id="btnSaveMd" class="btn btn-secondary">💾 儲存外部逐字稿 (.md)</button>
+          <button id="btnWritePptx" class="btn btn-secondary">📝 同步寫回 .pptx 備忘稿</button>
+          <button id="btnRender" class="btn btn-primary">🚀 開始配音並轉檔 1080p MP4</button>
+        </div>
+      </section>
+
+      <section class="panel" id="progressPanel" hidden>
+        <h2>⚙️ 執行進度</h2>
+        <div class="progress-bar-wrap">
+          <div id="progressBar" class="progress-bar"></div>
+        </div>
+        <div id="logBox" class="log-box"></div>
+      </section>
+
+      <section class="panel" id="resultPanel" hidden>
+        <h2>🎉 輸出成果</h2>
+        <video id="resultVideo" controls playsinline></video>
+        <div class="result-meta" id="resultMeta"></div>
+        <div class="result-links">
+          <a id="downloadMp4" class="btn btn-primary" download>下載 MP4</a>
+          <a id="downloadSrt" class="btn btn-secondary" download hidden>下載 SRT 字幕</a>
+        </div>
+      </section>
+    </aside>
+
+    <section class="editor-area">
+      <div class="editor-header">
+        <div>
+          <h2 id="deckTitle">請選擇或上傳一份 .pptx 簡報</h2>
+          <p id="deckMeta" class="muted">支援自動讀取 PPT 備忘稿或同目錄的 .transcript.md / .transcript.json</p>
+        </div>
+        <span id="statusBadge" class="badge">待機中</span>
+      </div>
+
+      <div id="slidesList" class="slides-list"></div>
+    </section>
+  </main>
+
+  <audio id="previewAudio" hidden></audio>
+  <script src="/app.js"></script>
+</body>
+</html>

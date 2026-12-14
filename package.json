@@ -1,0 +1,19 @@
+{
+  "name": "pptx-auto-video",
+  "version": "1.0.0",
+  "description": "通用型既有 .pptx 上逐字稿 → AI 自動配音 → 轉檔 1080p MP4 本機工具",
+  "type": "module",
+  "scripts": {
+    "extract": "node scripts/cli.js extract",
+    "draft": "node scripts/cli.js draft",
+    "render": "node scripts/cli.js render",
+    "write-notes": "node scripts/cli.js write-notes",
+    "voices": "node scripts/cli.js voices",
+    "ui": "node scripts/server.js"
+  },
+  "dependencies": {
+    "ffmpeg-static": "^5.2.0",
+    "jszip": "^3.10.1",
+    "msedge-tts": "^2.0.4"
+  }
+}
