@@ -74,9 +74,11 @@ async function listPptxFiles() {
     try {
       const entries = await fs.readdir(dir, { withFileTypes: true });
       for (const entry of entries) {
-        if (!entry.isFile()) continue;
-        if (!entry.name.toLowerCase().endsWith('.pptx')) continue;
-        if (entry.name.startsWith('~$')) continue;
+        const lower = entry.name.toLowerCase();
+        const isPptx = entry.isFile() && lower.endsWith('.pptx');
+        const isKey = (entry.isFile() || entry.isDirectory()) && lower.endsWith('.key');
+        if (!isPptx && !isKey) continue;
+        if (entry.name.startsWith('~$') || entry.name.startsWith('.')) continue;
         const fullPath = path.join(dir, entry.name);
         const stat = await fs.stat(fullPath);
         const relPath = prefix ? `${prefix}/${entry.name}` : entry.name;
@@ -256,8 +258,9 @@ const server = http.createServer(async (req, res) => {
       const rawName = req.headers['x-filename'];
       if (!rawName) return sendJson(res, 400, { error: '缺少 x-filename 檔名標頭' });
       const fileName = path.basename(decodeURIComponent(String(rawName)));
-      if (!fileName.toLowerCase().endsWith('.pptx')) {
-        return sendJson(res, 400, { error: '只支援上傳 .pptx 簡報檔案' });
+      const lowerName = fileName.toLowerCase();
+      if (!lowerName.endsWith('.pptx') && !lowerName.endsWith('.key')) {
+        return sendJson(res, 400, { error: '只支援上傳 .pptx 或 .key 簡報檔案' });
       }
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);

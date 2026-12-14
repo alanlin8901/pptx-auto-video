@@ -226,6 +226,29 @@ textarea:focus {
   margin-bottom: 16px;
 }
 
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.audio-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.audio-controls[hidden] {
+  display: none;
+}
+
+.btn-playing {
+  background: rgba(59, 130, 246, 0.2);
+  border-color: var(--primary);
+  color: #93c5fd;
+}
+
 .editor-header h2 { margin: 0 0 4px; font-size: 18px; }
 .muted { margin: 0; font-size: 13px; color: var(--muted); }
 

@@ -7,19 +7,37 @@ import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 export const TAIWAN_VOICES = [
   {
     id: 'zh-TW-HsiaoChenNeural',
-    name: '曉臻（自然女聲，預設）',
+    name: '曉臻（台灣自然女聲，預設）',
     gender: 'Female',
     locale: 'zh-TW',
   },
   {
     id: 'zh-TW-HsiaoYuNeural',
-    name: '曉雨（清晰女聲）',
+    name: '曉雨（台灣清晰女聲）',
     gender: 'Female',
     locale: 'zh-TW',
   },
   {
+    id: 'zh-CN-YunxiNeural',
+    name: '雲希（自然男聲，推薦男聲）',
+    gender: 'Male',
+    locale: 'zh-CN',
+  },
+  {
+    id: 'zh-CN-YunjianNeural',
+    name: '雲健（沉穩男聲）',
+    gender: 'Male',
+    locale: 'zh-CN',
+  },
+  {
+    id: 'zh-CN-YunyangNeural',
+    name: '雲揚（專業播報男聲）',
+    gender: 'Male',
+    locale: 'zh-CN',
+  },
+  {
     id: 'zh-TW-YunJheNeural',
-    name: '雲哲（穩重男聲）',
+    name: '雲哲（台灣男聲，微軟端目前偶爾斷線）',
     gender: 'Male',
     locale: 'zh-TW',
   },

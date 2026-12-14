@@ -6,6 +6,12 @@ const state = {
   slides: [],
   isRendering: false,
   isDrafting: false,
+  preview: {
+    slideIndex: null,
+    key: null,
+    btnPlay: null,
+    btnStop: null,
+  },
 };
 
 const els = {
@@ -30,11 +36,15 @@ const els = {
   silentInput: document.getElementById('silentInput'),
   volumeInput: document.getElementById('volumeInput'),
   srtCheckbox: document.getElementById('srtCheckbox'),
+  forceRenderCheckbox: document.getElementById('forceRenderCheckbox'),
   btnSaveMd: document.getElementById('btnSaveMd'),
   btnWritePptx: document.getElementById('btnWritePptx'),
   btnRender: document.getElementById('btnRender'),
   deckTitle: document.getElementById('deckTitle'),
   deckMeta: document.getElementById('deckMeta'),
+  globalAudioControls: document.getElementById('globalAudioControls'),
+  btnGlobalPause: document.getElementById('btnGlobalPause'),
+  btnGlobalStop: document.getElementById('btnGlobalStop'),
   statusBadge: document.getElementById('statusBadge'),
   slidesList: document.getElementById('slidesList'),
   progressPanel: document.getElementById('progressPanel'),
@@ -128,9 +138,16 @@ function renderSlides() {
     const btnPreview = document.createElement('button');
     btnPreview.className = 'btn btn-secondary btn-sm';
     btnPreview.textContent = '▶ 試聽配音';
-    btnPreview.addEventListener('click', () => previewSlideTts(slide, btnPreview));
 
-    controls.append(charCount, btnAiOne, btnPreview);
+    const btnStop = document.createElement('button');
+    btnStop.className = 'btn btn-secondary btn-sm';
+    btnStop.textContent = '⏹ 停止';
+    btnStop.hidden = true;
+    btnStop.addEventListener('click', () => stopPreviewAudio());
+
+    btnPreview.addEventListener('click', () => previewSlideTts(slide, btnPreview, btnStop));
+
+    controls.append(charCount, btnAiOne, btnPreview, btnStop);
     head.append(title, controls);
 
     const textarea = document.createElement('textarea');
@@ -150,17 +167,110 @@ function renderSlides() {
   }
 }
 
-async function previewSlideTts(slide, btn) {
+function syncPreviewUi() {
+  const { slideIndex, btnPlay, btnStop } = state.preview;
+  const audio = els.previewAudio;
+  const active = slideIndex != null && Boolean(audio.src);
+
+  if (!active) {
+    els.globalAudioControls.hidden = true;
+    return;
+  }
+
+  els.globalAudioControls.hidden = false;
+  if (audio.paused) {
+    if (btnPlay) {
+      btnPlay.textContent = '▶ 繼續試聽';
+      btnPlay.classList.add('btn-playing');
+    }
+    if (btnStop) btnStop.hidden = false;
+    els.btnGlobalPause.textContent = '▶ 繼續試聽';
+    setStatus(`已暫停第 ${slideIndex} 頁試聽`);
+  } else {
+    if (btnPlay) {
+      btnPlay.textContent = '⏸ 暫停';
+      btnPlay.classList.add('btn-playing');
+    }
+    if (btnStop) btnStop.hidden = false;
+    els.btnGlobalPause.textContent = '⏸ 暫停試聽';
+    setStatus(`試聽第 ${slideIndex} 頁`);
+  }
+}
+
+function stopPreviewAudio(updateStatus = true) {
+  const audio = els.previewAudio;
+  audio.pause();
+  audio.currentTime = 0;
+  audio.removeAttribute('src');
+  audio.load();
+
+  if (state.preview.btnPlay) {
+    state.preview.btnPlay.textContent = '▶ 試聽配音';
+    state.preview.btnPlay.classList.remove('btn-playing');
+    state.preview.btnPlay.disabled = false;
+  }
+  if (state.preview.btnStop) {
+    state.preview.btnStop.hidden = true;
+  }
+  state.preview = { slideIndex: null, key: null, btnPlay: null, btnStop: null };
+  els.globalAudioControls.hidden = true;
+  if (updateStatus) setStatus('已停止試聽');
+}
+
+async function toggleGlobalPreviewPause() {
+  const audio = els.previewAudio;
+  if (!state.preview.slideIndex || !audio.src) return;
+  if (audio.paused) {
+    try {
+      await audio.play();
+    } catch (err) {
+      alert(`無法繼續播放：${err.message}`);
+    }
+  } else {
+    audio.pause();
+  }
+  syncPreviewUi();
+}
+
+async function previewSlideTts(slide, btn, btnStop) {
   const text = (slide.text || '').trim();
   if (!text) {
     alert('此頁逐字稿為空，請先輸入旁白文字再試聽。');
     return;
   }
-  const orig = btn.textContent;
+
+  const settings = getSettings();
+  const previewKey = JSON.stringify({
+    file: state.currentFile,
+    slideIndex: slide.index,
+    text,
+    voice: settings.voice,
+    rate: settings.rate,
+    volume: settings.volume,
+  });
+
+  // Same slide + same text/settings: toggle pause / resume directly
+  if (state.preview.key === previewKey && els.previewAudio.src) {
+    if (els.previewAudio.paused) {
+      try {
+        await els.previewAudio.play();
+      } catch (err) {
+        alert(`無法繼續播放：${err.message}`);
+      }
+    } else {
+      els.previewAudio.pause();
+    }
+    syncPreviewUi();
+    return;
+  }
+
+  // Switching to another slide or new settings: stop current playback first
+  stopPreviewAudio(false);
+
   btn.disabled = true;
   btn.textContent = '生成中...';
+  setStatus(`生成第 ${slide.index} 頁語音...`);
   try {
-    const settings = getSettings();
     const res = await fetch('/api/preview-tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -174,14 +284,21 @@ async function previewSlideTts(slide, btn) {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || '試聽失敗');
-    els.previewAudio.src = data.audioUrl;
+
+    state.preview = {
+      slideIndex: slide.index,
+      key: previewKey,
+      btnPlay: btn,
+      btnStop,
+    };
+    els.previewAudio.src = `${data.audioUrl}?t=${Date.now()}`;
     await els.previewAudio.play();
-    setStatus(`試聽第 ${slide.index} 頁`);
-  } catch (err) {
-    alert(`試聽失敗：${err.message}`);
-  } finally {
     btn.disabled = false;
-    btn.textContent = orig;
+    syncPreviewUi();
+  } catch (err) {
+    stopPreviewAudio(false);
+    setStatus('試聽失敗');
+    alert(`試聽失敗：${err.message}`);
   }
 }
 
@@ -308,6 +425,7 @@ async function startRender() {
         file: state.currentFile,
         settings: getSettings(),
         generateSrt: els.srtCheckbox.checked,
+        force: els.forceRenderCheckbox.checked,
         slides: state.slides,
       }),
     });
@@ -389,7 +507,23 @@ els.rateRange.addEventListener('input', () => {
   els.rateLabel.textContent = `${n >= 0 ? '+' : ''}${n}%`;
 });
 
-els.fileSelect.addEventListener('change', () => inspectFile(els.fileSelect.value));
+els.fileSelect.addEventListener('change', () => {
+  stopPreviewAudio(false);
+  inspectFile(els.fileSelect.value);
+});
+
+els.btnGlobalPause.addEventListener('click', toggleGlobalPreviewPause);
+els.btnGlobalStop.addEventListener('click', () => stopPreviewAudio());
+els.previewAudio.addEventListener('ended', () => {
+  stopPreviewAudio(false);
+  setStatus('試聽結束');
+});
+els.previewAudio.addEventListener('error', () => {
+  if (state.preview.slideIndex != null) {
+    stopPreviewAudio(false);
+    setStatus('音檔播放失敗');
+  }
+});
 
 els.fileUpload.addEventListener('change', async () => {
   const file = els.fileUpload.files?.[0];
@@ -419,7 +553,7 @@ els.btnExportSlides.addEventListener('click', async () => {
     const res = await fetch('/api/export-slides', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ file: state.currentFile }),
+      body: JSON.stringify({ file: state.currentFile, force: true }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || '匯出失敗');

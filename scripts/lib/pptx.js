@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import JSZip from 'jszip';
+import { inspectKeynote, isKeynoteFile, writeNotesToKeynote } from './keynote.js';
 
 function decodeXmlEntities(str) {
   return str
@@ -140,6 +141,9 @@ function extractNotesText(notesXml) {
  * Inspects a .pptx file and returns ordered slides with titles, snippets, and speaker notes.
  */
 export async function inspectPptx(pptxPath) {
+  if (isKeynoteFile(pptxPath)) {
+    return inspectKeynote(pptxPath);
+  }
   const buffer = await fs.readFile(pptxPath);
   const zip = await JSZip.loadAsync(buffer);
 
@@ -282,6 +286,9 @@ function createMinimalNotesSlideXml(text) {
  * @param {string} [outputPath] Defaults to overwriting pptxPath
  */
 export async function writeNotesToPptx(pptxPath, notesInput, outputPath = pptxPath) {
+  if (isKeynoteFile(pptxPath)) {
+    return writeNotesToKeynote(pptxPath, notesInput);
+  }
   const notesMap = new Map();
   if (notesInput instanceof Map) {
     for (const [k, v] of notesInput.entries()) notesMap.set(Number(k), String(v ?? ''));

@@ -12,14 +12,14 @@
       <span class="logo">🎬</span>
       <div>
         <h1>PPTX Auto Video</h1>
-        <p>既有 .pptx 上逐字稿 → 免費台灣 AI 配音 → 1080p MP4</p>
+        <p>既有 .pptx / .key 上逐字稿 → 免費中文 AI 配音 → 1080p MP4</p>
       </div>
     </div>
     <div class="top-actions">
       <select id="fileSelect" class="select-input" title="選擇簡報檔案"></select>
       <label class="btn btn-secondary upload-btn">
-        上傳 .pptx
-        <input type="file" id="fileUpload" accept=".pptx" hidden />
+        上傳 .pptx / .key
+        <input type="file" id="fileUpload" accept=".pptx,.key" hidden />
       </label>
       <button id="btnExportSlides" class="btn btn-secondary">匯出投影片預覽</button>
       <button id="btnAiDraftTop" class="btn btn-ai">✨ AI 自動產生逐字稿</button>
@@ -115,9 +115,14 @@
           同步輸出 `.srt` 字幕檔
         </label>
 
+        <label class="checkbox-row">
+          <input type="checkbox" id="forceRenderCheckbox" />
+          強制重新匯出投影片與重配（忽略快取）
+        </label>
+
         <div class="btn-stack">
           <button id="btnSaveMd" class="btn btn-secondary">💾 儲存外部逐字稿 (.md)</button>
-          <button id="btnWritePptx" class="btn btn-secondary">📝 同步寫回 .pptx 備忘稿</button>
+          <button id="btnWritePptx" class="btn btn-secondary">📝 同步寫回簡報備忘稿</button>
           <button id="btnRender" class="btn btn-primary">🚀 開始配音並轉檔 1080p MP4</button>
         </div>
       </section>
@@ -147,7 +152,13 @@
           <h2 id="deckTitle">請選擇或上傳一份 .pptx 簡報</h2>
           <p id="deckMeta" class="muted">支援自動讀取 PPT 備忘稿或同目錄的 .transcript.md / .transcript.json</p>
         </div>
-        <span id="statusBadge" class="badge">待機中</span>
+        <div class="header-right">
+          <div id="globalAudioControls" class="audio-controls" hidden>
+            <button id="btnGlobalPause" class="btn btn-secondary btn-sm">⏸ 暫停試聽</button>
+            <button id="btnGlobalStop" class="btn btn-secondary btn-sm">⏹ 停止</button>
+          </div>
+          <span id="statusBadge" class="badge">待機中</span>
+        </div>
       </div>
 
       <div id="slidesList" class="slides-list"></div>

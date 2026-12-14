@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { detectKeynoteApp, isKeynoteFile } from './keynote.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const EXPORT_PS1 = path.resolve(__dirname, '..', 'export-slides.ps1');
@@ -96,18 +97,50 @@ async function exists(p) {
 
 async function exportMacKeynote(pptxPath, slidesDir, appPath = '/Applications/Keynote.app') {
   const escapedApp = appPath.replace(/"/g, '\\"');
+  const absPptx = path.resolve(pptxPath);
+  const pdfTmpDir = path.resolve(slidesDir, '.keynote-pdf-tmp');
+  await fs.mkdir(pdfTmpDir, { recursive: true });
+  const tempPdfPath = path.resolve(pdfTmpDir, `export-${Date.now()}-${process.pid}.pdf`);
+
+  // Exporting as slide images from Keynote uses 1x point size (often 960x540 for PowerPoint slides),
+  // which looks blurry when upscaled to 1080p. Export vector PDF at Best quality and rasterize at 1920px.
   const script = `
 on run argv
   set pptxFile to POSIX file (item 1 of argv)
-  set outFolder to POSIX file (item 2 of argv)
+  set outPdfFile to POSIX file (item 2 of argv)
+  set targetPosix to item 1 of argv
   tell application "${escapedApp}"
-    set doc to open pptxFile
-    export doc to outFolder as slide images with properties {image format:PNG}
-    close doc saving no
+    set wasOpen to false
+    set doc to missing value
+    repeat with d in documents
+      try
+        if (POSIX path of (file of d as alias)) is targetPosix then
+          set doc to d
+          set wasOpen to true
+          exit repeat
+        end if
+      end try
+    end repeat
+    if doc is missing value then
+      set doc to open pptxFile
+    end if
+    export doc to outPdfFile as PDF with properties {PDF image quality:Best}
+    if not wasOpen then
+      close doc saving no
+    end if
   end tell
 end run
 `;
-  await runProcess('osascript', ['-e', script, path.resolve(pptxPath), path.resolve(slidesDir)]);
+  try {
+    await runProcess('osascript', ['-e', script, absPptx, tempPdfPath]);
+    const stat = await fs.stat(tempPdfPath).catch(() => null);
+    if (!stat || stat.size === 0) {
+      throw new Error('Keynote 未產出 PDF 檔案');
+    }
+    await convertPdfToPngMac(tempPdfPath, slidesDir, 1920);
+  } finally {
+    await fs.rm(pdfTmpDir, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 async function convertPdfToPngMac(pdfPath, slidesDir, targetWidth = 1920) {
@@ -297,8 +330,10 @@ export async function exportSlides({
     }
   }
 
+  const isKeynote = isKeynoteFile(pptxPath);
+
   // Strategy 1: Windows PowerPoint COM automation
-  if (process.platform === 'win32') {
+  if (process.platform === 'win32' && !isKeynote) {
     try {
       onProgress({ type: 'export', status: 'running', method: 'powerpoint-com' });
       await runProcess(
@@ -354,16 +389,9 @@ export async function exportSlides({
 
   // Strategy 2: macOS native Keynote / Microsoft PowerPoint via AppleScript
   if (process.platform === 'darwin') {
-    const keynoteCandidates = [
-      '/Applications/Keynote.app',
-      '/Applications/Keynote Creator Studio.app',
-    ];
-    let detectedKeynotePath = null;
-    for (const candidate of keynoteCandidates) {
-      if (await exists(candidate)) {
-        detectedKeynotePath = candidate;
-        break;
-      }
+    const detectedKeynotePath = await detectKeynoteApp();
+    if (isKeynote && !detectedKeynotePath) {
+      throw new Error('處理 .key 簡報檔需要在 macOS 上安裝 Keynote（或 Keynote Creator Studio）。');
     }
 
     const macStrategies = [
@@ -376,11 +404,15 @@ export async function exportSlides({
             },
           ]
         : []),
-      {
-        name: 'macos-powerpoint',
-        appPath: '/Applications/Microsoft PowerPoint.app',
-        fn: exportMacPowerPoint,
-      },
+      ...(!isKeynote
+        ? [
+            {
+              name: 'macos-powerpoint',
+              appPath: '/Applications/Microsoft PowerPoint.app',
+              fn: exportMacPowerPoint,
+            },
+          ]
+        : []),
     ];
 
     for (const strat of macStrategies) {
