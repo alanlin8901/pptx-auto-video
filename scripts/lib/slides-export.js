@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -108,20 +109,131 @@ end run
   await runProcess('osascript', ['-e', script, path.resolve(pptxPath), path.resolve(slidesDir)]);
 }
 
+async function convertPdfToPngMac(pdfPath, slidesDir, targetWidth = 1920) {
+  const jxaScript = `
+ObjC.import("Foundation");
+ObjC.import("AppKit");
+ObjC.import("PDFKit");
+ObjC.import("CoreGraphics");
+
+function run(argv) {
+  const pdfPath = argv[0];
+  const outDir = argv[1];
+  const targetWidth = Number(argv[2] || 1920);
+
+  const url = $.NSURL.fileURLWithPath(pdfPath);
+  const doc = $.PDFDocument.alloc.initWithURL(url);
+  if (!doc || doc.isNil()) {
+    throw new Error("無法開啟 PDF：" + pdfPath);
+  }
+
+  const count = doc.pageCount;
+  for (let i = 0; i < count; i++) {
+    const page = doc.pageAtIndex(i);
+    const bounds = page.boundsForBox($.kPDFDisplayBoxMediaBox);
+    const pw = bounds.size.width;
+    const ph = bounds.size.height;
+    const scale = targetWidth / pw;
+    const w = Math.round(pw * scale);
+    const h = Math.round(ph * scale);
+
+    const rep = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
+      null, w, h, 8, 4, true, false, $.NSCalibratedRGBColorSpace, 0, 0
+    );
+    const ctx = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep);
+    $.NSGraphicsContext.saveGraphicsState;
+    $.NSGraphicsContext.setCurrentContext(ctx);
+    ctx.imageInterpolation = $.NSImageInterpolationHigh;
+
+    $.NSColor.whiteColor.setFill;
+    $.NSRectFill($.NSMakeRect(0, 0, w, h));
+
+    const cgCtx = ctx.CGContext;
+    $.CGContextScaleCTM(cgCtx, scale, scale);
+    $.CGContextTranslateCTM(cgCtx, -bounds.origin.x, -bounds.origin.y);
+    page.drawWithBoxToContext($.kPDFDisplayBoxMediaBox, cgCtx);
+
+    $.NSGraphicsContext.restoreGraphicsState;
+
+    const pngData = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}));
+    const num = String(i + 1).padStart(3, "0");
+    const outPath = outDir + "/slide-" + num + ".png";
+    pngData.writeToFileAtomically(outPath, true);
+  }
+  return "CONVERTED=" + count;
+}
+`;
+  await runProcess('osascript', [
+    '-l',
+    'JavaScript',
+    '-e',
+    jxaScript,
+    path.resolve(pdfPath),
+    path.resolve(slidesDir),
+    String(targetWidth),
+  ]);
+}
+
 async function exportMacPowerPoint(pptxPath, slidesDir) {
+  // PowerPoint for Mac's AppleScript `save as PNG` silently writes nothing on modern Office,
+  // and `save as PDF` fails silently when the HFS output path contains non-ASCII characters.
+  // Export to a pure-ASCII temporary PDF path, then rasterize to 1920px PNG via native macOS PDFKit.
+  const absPptx = path.resolve(pptxPath);
+  const pptxBaseName = path.basename(absPptx);
+  const workspaceTmpBase = path.resolve(slidesDir, '..', '..', '.ppt-pdf-tmp');
+  const isAsciiPath = (p) => /^[\x20-\x7E]+$/.test(p);
+  const pdfTmpDir = isAsciiPath(workspaceTmpBase)
+    ? workspaceTmpBase
+    : path.join(os.tmpdir(), 'pptx-auto-video-pdf-tmp');
+
+  await fs.mkdir(pdfTmpDir, { recursive: true });
+  const tempPdfPath = path.join(pdfTmpDir, `export-${Date.now()}-${process.pid}.pdf`);
+
   const script = `
 on run argv
   set pptxFile to POSIX file (item 1 of argv)
-  set outFolder to POSIX file (item 2 of argv)
+  set outPdfHfs to (POSIX file (item 2 of argv)) as text
+  set targetName to item 3 of argv
   tell application "Microsoft PowerPoint"
-    open pptxFile
-    set pres to active presentation
-    save pres in outFolder as save as PNG
-    close pres saving no
+    set wasOpen to false
+    set pres to missing value
+    repeat with i from 1 to (count of presentations)
+      set p to presentation i
+      try
+        if (name of p) is targetName then
+          set pres to p
+          set wasOpen to true
+          exit repeat
+        end if
+      end try
+    end repeat
+    if pres is missing value then
+      open pptxFile
+      delay 1
+      set pres to active presentation
+    end if
+    save pres in outPdfHfs as save as PDF
+    if not wasOpen then
+      close pres saving no
+    end if
   end tell
 end run
 `;
-  await runProcess('osascript', ['-e', script, path.resolve(pptxPath), path.resolve(slidesDir)]);
+
+  try {
+    await runProcess('osascript', ['-e', script, absPptx, tempPdfPath, pptxBaseName]);
+    const stat = await fs.stat(tempPdfPath).catch(() => null);
+    if (!stat || stat.size === 0) {
+      throw new Error('Microsoft PowerPoint 未產出 PDF 檔案（請確認已授予自動化／檔案存取權限）');
+    }
+    await convertPdfToPngMac(tempPdfPath, slidesDir, 1920);
+  } finally {
+    await fs.rm(tempPdfPath, { force: true }).catch(() => {});
+    const remaining = await fs.readdir(pdfTmpDir).catch(() => []);
+    if (remaining.length === 0) {
+      await fs.rm(pdfTmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
 }
 
 /**
@@ -297,7 +409,11 @@ export async function exportSlides({
     if (pdfFiles.length > 0) {
       const pdfPath = path.join(pdfDir, pdfFiles[0]);
       try {
-        await runProcess('pdftoppm', ['-png', '-r', '150', pdfPath, path.join(slidesDir, 'slide')]);
+        if (process.platform === 'darwin') {
+          await convertPdfToPngMac(pdfPath, slidesDir, 1920);
+        } else {
+          await runProcess('pdftoppm', ['-png', '-r', '150', pdfPath, path.join(slidesDir, 'slide')]);
+        }
       } finally {
         await fs.rm(pdfDir, { recursive: true, force: true });
       }

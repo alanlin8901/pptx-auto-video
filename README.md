@@ -20,8 +20,8 @@
   - 投影片 PNG、單頁 `.mp3` 語音與單頁影片片段皆有快取；只修改第 4 頁逐字稿時，只需重配與重合成第 4 頁，不必全部重跑。
 - **零門檻本機跨平台環境（Windows / macOS）**：
   - 內建 `ffmpeg-static`，免手動安裝設定 PATH。
-  - **Windows** 自動透過 Microsoft PowerPoint COM 無失真匯出 `1920×1080` PNG；**macOS** 自動透過 AppleScript 呼叫內建免費 Keynote 或 Mac 版 PowerPoint 匯出全部投影片；另提供 LibreOffice（+ `pdftoppm`）與 `--slides-dir` 手動圖片資料夾備援模式。
-  - macOS 使用時只需將下列指令中的 `npm.cmd` 改為 `npm` 即可。
+  - **Windows** 自動透過 Microsoft PowerPoint COM 無失真匯出 `1920×1080` PNG；**macOS** 自動透過 AppleScript 呼叫內建免費 Keynote，或透過 Mac 版 PowerPoint 匯出 PDF 後以 macOS 內建 `PDFKit` 轉為 `1920×1080` PNG；另提供 LibreOffice 與 `--slides-dir` 手動圖片資料夾備援模式。
+  - macOS 使用時只需將下列指令中的 `npm.cmd` 改為 `npm` 即可（詳見下方「macOS 使用注意事項」）。
 - **雙介面操作**：提供 **CLI 指令** 與 **本機網頁介面（Web UI）**（支援投影片縮圖對照編輯、單頁即時試聽配音、即時轉檔進度與影片預覽下載）。
 
 ---
@@ -84,6 +84,18 @@ npm.cmd run voices
 | `--out <路徑>` | 自訂輸出 `.mp4` 檔案路徑 | `output/<簡報名>.mp4` |
 | `--no-srt` | 不輸出 `.srt` 字幕檔 | 預設輸出 |
 | `--force` | 忽略快取，全部重新匯出、配音與合成 | 啟用快取 |
+
+---
+
+## macOS 使用注意事項
+
+1. **指令差異**：請將本文件指令中的 `npm.cmd` 改為 `npm`（例如 `npm install`、`npm run ui`）。
+2. **使用 Mac 版 Microsoft PowerPoint 匯出時需手動點「Grant Access / 授予存取權」**：
+   - 首次執行時，macOS 會跳出「允許終端機控制 Microsoft PowerPoint」的**自動化（Automation）權限**提示，請點「允許」。
+   - 因 Mac 版 Office 受 macOS 沙盒保護，PowerPoint 開啟新檔案或匯出暫存 PDF 時，會跳出 **「Grant File Access（授予檔案存取權）」** 視窗。若發現匯出進度停住不動，**請切換到 Microsoft PowerPoint 視窗並點擊「Grant Access / 授予存取權」**，匯出即會繼續完成。
+   - 若之後想要**完全不跳授權視窗**，可改裝 App Store 免費的 **Keynote**（程式會優先使用），或安裝 LibreOffice（`brew install --cask libreoffice`，macOS 上會自動用系統內建 `PDFKit` 轉成 PNG，不需額外安裝 `poppler`）。
+3. **匯入既有外部逐字稿**：
+   - 將 `<簡報名>.transcript.md`（或 `.transcript.json`）放在與 `.pptx` **同一個資料夾**（例如同在 `input/` 或同在專案根目錄），網頁介面選擇該簡報時即會自動載入；CLI 亦可用 `--transcript <路徑>` 指定。
 
 ---
 
