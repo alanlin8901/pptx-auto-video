@@ -69,57 +69,122 @@ function formatSrtTime(totalSeconds) {
   );
 }
 
-/**
- * Splits a slide's narration into readable subtitle lines (<= ~24 CJK chars per cue).
- */
-function splitSubtitleChunks(text, maxChars = 24) {
-  const cleaned = text.replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!cleaned) return [];
+function stripSubtitlePunctuation(str) {
+  return String(str || '')
+    // Remove brackets/quotes directly so Chinese phrases stay continuous without awkward spaces
+    .replace(/[「」『』《》〈〉（）()【】[\]""''‘’“”]/g, '')
+    .replace(/[，。！？；：、…—–]/g, ' ')
+    .replace(/(?<!\d)[.,!?;:](?!\d)/g, ' ')
+    .replace(/[!?；：]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
-  // Split first by Chinese/English sentence punctuation
-  const rawParts = cleaned
-    .split(/(?<=[。！？；，、,.!?;])/)
-    .map((p) => p.trim())
+function visualLength(str) {
+  let len = 0;
+  for (const ch of str) {
+    len += /[\x00-\x7F]/.test(ch) ? 0.55 : 1;
+  }
+  return len;
+}
+
+const BREAK_AFTER_CHARS = new Set([
+  '的', '與', '和', '及', '或', '是', '在', '為', '把', '將', '並', '但', '若',
+  '而', '以', '中', '前', '後', '時', '會', '可', '就', '都', '也', '讓', '從',
+  '到', '對', '跟', '示', '後', '上', '下',
+]);
+
+const BREAK_BEFORE_CHARS = new Set([
+  '是', '在', '為', '可', '會', '就', '並', '但', '若', '讓', '把', '將', '從',
+  '對', '跟', '只', '不', '再', '也', '都', '已', '即', '直', '如', '協', '快',
+]);
+
+/**
+ * Wraps a long single-clause subtitle into 2 balanced lines using `\n`
+ * without breaking English words/numbers or awkward boundaries.
+ */
+function wrapSubtitleLines(text, maxLineVisual = 18) {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean || visualLength(clean) <= maxLineVisual) return clean;
+
+  const chars = [...clean];
+  const totalVis = visualLength(clean);
+  const targetVis = totalVis / 2;
+
+  let bestIdx = -1;
+  let bestScore = Infinity;
+  let cumVis = 0;
+
+  for (let i = 1; i < chars.length; i++) {
+    cumVis += /[\x00-\x7F]/.test(chars[i - 1]) ? 0.55 : 1;
+    // Keep both halves reasonably balanced (30% ~ 72%)
+    if (cumVis < totalVis * 0.3 || cumVis > totalVis * 0.72) continue;
+
+    const prev = chars[i - 1];
+    const curr = chars[i];
+
+    // Never split inside an ASCII word or number (e.g. "AI", "1080p", "3.5")
+    if (/[A-Za-z0-9.]/.test(prev) && /[A-Za-z0-9.%]/.test(curr)) continue;
+
+    let penalty = Math.abs(cumVis - targetVis);
+    if (prev === ' ' || curr === ' ') {
+      penalty -= 2.5;
+    } else if (BREAK_AFTER_CHARS.has(prev)) {
+      penalty -= 1.6;
+    } else if (BREAK_BEFORE_CHARS.has(curr)) {
+      penalty -= 1.2;
+    }
+
+    if (penalty < bestScore) {
+      bestScore = penalty;
+      bestIdx = i;
+    }
+  }
+
+  if (bestIdx === -1) return clean;
+
+  const left = chars.slice(0, bestIdx).join('').trim();
+  const right = chars.slice(bestIdx).join('').trim();
+  if (!left || !right) return clean;
+  return `${left}\n${right}`;
+}
+
+/**
+ * Splits a slide's narration into complete, punctuation-free subtitle cues.
+ * Long clauses stay in one timestamp and wrap into 2 lines with `\n`.
+ */
+export function splitSubtitleChunks(text, maxLineVisual = 18) {
+  const normalized = String(text || '').replace(/\r\n/g, '\n').trim();
+  if (!normalized) return [];
+
+  // Split by natural sentence/clause boundaries (keep decimal numbers like 3.5 intact)
+  const rawClauses = normalized
+    .split(/(?:[。！？；，、…\n]+|(?<!\d)[.,!?;:](?!\d)\s*)/)
+    .map((part) => stripSubtitlePunctuation(part))
     .filter(Boolean);
 
-  const chunks = [];
-  let current = '';
+  if (rawClauses.length === 0) return [];
 
-  for (const part of rawParts) {
-    if (!current) {
-      if (part.length <= maxChars) {
-        current = part;
-      } else {
-        for (let i = 0; i < part.length; i += maxChars) {
-          chunks.push(part.slice(i, i + maxChars));
-        }
-      }
-    } else if (current.length + part.length <= maxChars) {
-      current += part;
+  // Merge very short orphan fragments (e.g. "第一", "以及", "如圖 3 所示") with neighbor
+  const clauses = [];
+  for (let i = 0; i < rawClauses.length; i++) {
+    const cur = rawClauses[i];
+    if (visualLength(cur) <= 6 && i + 1 < rawClauses.length) {
+      const next = rawClauses[i + 1];
+      const combinedVis = visualLength(cur) + visualLength(next) + 0.55;
+      // If combining exceeds one line, put a line break cleanly between the two clauses
+      const sep = combinedVis > maxLineVisual ? '\n' : ' ';
+      rawClauses[i + 1] = `${cur}${sep}${next}`;
+    } else if (visualLength(cur) <= 6 && clauses.length > 0) {
+      const prev = clauses[clauses.length - 1];
+      const sep = prev.includes('\n') || visualLength(prev) + visualLength(cur) > maxLineVisual ? '\n' : ' ';
+      clauses[clauses.length - 1] = prev.includes('\n') ? `${prev} ${cur}` : `${prev}${sep}${cur}`;
     } else {
-      chunks.push(current);
-      if (part.length <= maxChars) {
-        current = part;
-      } else {
-        current = '';
-        for (let i = 0; i < part.length; i += maxChars) {
-          chunks.push(part.slice(i, i + maxChars));
-        }
-      }
+      clauses.push(cur);
     }
   }
-  if (current) chunks.push(current);
 
-  // Avoid orphan punctuation or 1-2 char trailing chunks
-  const merged = [];
-  for (const chunk of chunks) {
-    if (merged.length > 0 && (/^[。！？；，、,.!?;…]+$/.test(chunk) || chunk.length <= 2)) {
-      merged[merged.length - 1] += chunk;
-    } else {
-      merged.push(chunk);
-    }
-  }
-  return merged;
+  return clauses.map((c) => (c.includes('\n') ? c : wrapSubtitleLines(c, maxLineVisual)));
 }
 
 /**
@@ -136,12 +201,13 @@ export function buildSrt(timeline) {
 
     const speechStart = item.startTime + item.padStart;
     const speechDuration = Math.max(0.2, item.audioDuration);
-    const totalWeight = chunks.reduce((sum, c) => sum + Math.max(1, c.length), 0);
+    const weights = chunks.map((c) => Math.max(1, c.replace(/\s+/g, '').length));
+    const totalWeight = weights.reduce((sum, w) => sum + w, 0);
 
     let cursor = speechStart;
     for (let i = 0; i < chunks.length; i++) {
       const chunk = chunks[i];
-      const weight = Math.max(1, chunk.length);
+      const weight = weights[i];
       const dur = (speechDuration * weight) / totalWeight;
       const start = cursor;
       const end = i === chunks.length - 1 ? speechStart + speechDuration : cursor + dur;
