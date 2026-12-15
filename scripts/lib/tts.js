@@ -1,8 +1,14 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import { createWriteStream } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import path from 'node:path';
+import ffmpegPath from 'ffmpeg-static';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
+import { resolveApiKey } from './ai-draft.js';
+
+const execFileAsync = promisify(execFile);
 
 export const TAIWAN_VOICES = [
   {
@@ -43,10 +49,51 @@ export const TAIWAN_VOICES = [
   },
 ];
 
-export function computeTtsHash({ text, voice, rate, volume, pitch }) {
+export const GEMINI_TTS_MODELS = [
+  {
+    id: 'gemini-3.8-flash-tts',
+    name: 'Gemini 3.8 Flash TTS（旗艦自然音質，推薦）',
+  },
+  {
+    id: 'gemini-3.8-flash-lite-tts',
+    name: 'Gemini 3.8 Flash-Lite TTS（輕量高速）',
+  },
+  {
+    id: 'gemini-2.5-flash-preview-tts',
+    name: 'Gemini 2.5 Flash Preview TTS（備選）',
+  },
+];
+
+export const GEMINI_VOICES = [
+  { id: 'Kore', name: 'Kore（沉穩清晰女聲，推薦）', gender: 'Female' },
+  { id: 'Zephyr', name: 'Zephyr（明亮自然女聲）', gender: 'Female' },
+  { id: 'Aoede', name: 'Aoede（溫潤親切女聲）', gender: 'Female' },
+  { id: 'Leda', name: 'Leda（柔和自然女聲）', gender: 'Female' },
+  { id: 'Charon', name: 'Charon（穩重講師男聲）', gender: 'Male' },
+  { id: 'Puck', name: 'Puck（輕快自然男聲）', gender: 'Male' },
+  { id: 'Orus', name: 'Orus（沉厚專業男聲）', gender: 'Male' },
+  { id: 'Fenrir', name: 'Fenrir（渾厚有神男聲）', gender: 'Male' },
+];
+
+export const DEFAULT_GEMINI_STYLE = '';
+
+export function computeTtsHash({
+  text,
+  voice,
+  rate,
+  volume,
+  pitch,
+  ttsProvider = 'edge',
+  ttsModel = '',
+  ttsStyle = '',
+}) {
+  const provider = ttsProvider === 'gemini' ? 'gemini' : 'edge';
   const payload = JSON.stringify({
+    provider,
+    model: provider === 'gemini' ? ttsModel || GEMINI_TTS_MODELS[0].id : '',
+    style: provider === 'gemini' ? (ttsStyle || '').trim() : '',
     text: (text || '').trim(),
-    voice: voice || 'zh-TW-HsiaoChenNeural',
+    voice: voice || (provider === 'gemini' ? 'Kore' : 'zh-TW-HsiaoChenNeural'),
     rate: rate || '+0%',
     volume: volume || '+0%',
     pitch: pitch || '+0Hz',
@@ -74,6 +121,13 @@ function normalizeVolume(volume) {
   return s;
 }
 
+function parsePercentFactor(pctStr, fallback = 1) {
+  const m = /^([+-]?\d+(?:\.\d+)?)%$/.exec(String(pctStr || '').trim());
+  if (!m) return fallback;
+  const val = 1 + Number(m[1]) / 100;
+  return Math.max(0.5, Math.min(2.0, val));
+}
+
 /**
  * Escapes characters that could break Edge TTS SSML template.
  */
@@ -88,7 +142,140 @@ function sanitizeForTts(text) {
 }
 
 /**
- * Synthesizes text to an MP3 file using Microsoft Edge TTS.
+ * Synthesizes text to an MP3 file using Google Gemini TTS (3.8 Flash / 2.5 Flash)
+ * and converts raw 24kHz PCM/WAV output to MP3 via bundled ffmpeg-static.
+ */
+async function synthesizeGeminiToFile({
+  text,
+  outPath,
+  voice = 'Kore',
+  ttsModel = GEMINI_TTS_MODELS[0].id,
+  ttsStyle = DEFAULT_GEMINI_STYLE,
+  apiKey = '',
+  rate = '+0%',
+  volume = '+0%',
+  retries = 3,
+}) {
+  const cleanText = String(text || '').replace(/\r\n/g, '\n').trim();
+  if (!cleanText) {
+    throw new Error('逐字稿內容為空，無法生成語音');
+  }
+
+  const key = await resolveApiKey('gemini', apiKey);
+  if (!key) {
+    throw new Error('缺少 GEMINI_API_KEY（請於專案根目錄 .env 設定或在左側輸入 API Key）');
+  }
+
+  const targetModel = ttsModel || GEMINI_TTS_MODELS[0].id;
+  const targetVoice = voice || 'Kore';
+  const styleText = String(ttsStyle ?? DEFAULT_GEMINI_STYLE).trim().replace(/[：:]\s*$/, '');
+  const promptText = styleText ? `${styleText}：\n${cleanText}` : cleanText;
+
+  await fs.mkdir(path.dirname(path.resolve(outPath)), { recursive: true });
+  const rawTmpPath = `${outPath}.raw.tmp`;
+  const mp3TmpPath = `${outPath}.tmp.mp3`;
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    targetModel
+  )}:generateContent`;
+
+  let lastError = null;
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': key,
+        },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: promptText }] }],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: {
+                  voiceName: targetVoice,
+                },
+              },
+            },
+          },
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = data?.error?.message || `HTTP ${res.status}`;
+        throw new Error(`Gemini TTS API 錯誤 (${res.status})：${msg}`);
+      }
+
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const audioPart = parts.find((p) => p?.inlineData?.data);
+      if (!audioPart?.inlineData?.data) {
+        throw new Error('Gemini TTS 未回傳音訊資料（請確認模型名稱與語音設定）');
+      }
+
+      const mimeType = String(audioPart.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000');
+      const audioBuf = Buffer.from(audioPart.inlineData.data, 'base64');
+      if (audioBuf.length === 0) {
+        throw new Error('Gemini TTS 回傳空的音訊內容');
+      }
+
+      await fs.writeFile(rawTmpPath, audioBuf);
+
+      const rateFactor = parsePercentFactor(normalizeRate(rate), 1);
+      const volFactor = parsePercentFactor(normalizeVolume(volume), 1);
+      const filters = [];
+      if (Math.abs(rateFactor - 1) > 0.01) {
+        filters.push(`atempo=${rateFactor.toFixed(2)}`);
+      }
+      if (Math.abs(volFactor - 1) > 0.01) {
+        filters.push(`volume=${volFactor.toFixed(2)}`);
+      }
+
+      const isPcm = /pcm|audio\/l16/i.test(mimeType);
+      const rateMatch = /rate=(\d+)/i.exec(mimeType);
+      const sampleRate = rateMatch ? rateMatch[1] : '24000';
+
+      const ffArgs = ['-y'];
+      if (isPcm) {
+        ffArgs.push('-f', 's16le', '-ar', sampleRate, '-ac', '1', '-i', rawTmpPath);
+      } else {
+        ffArgs.push('-i', rawTmpPath);
+      }
+      if (filters.length > 0) {
+        ffArgs.push('-af', filters.join(','));
+      }
+      ffArgs.push('-c:a', 'libmp3lame', '-b:a', '128k', '-f', 'mp3', mp3TmpPath);
+
+      await execFileAsync(ffmpegPath, ffArgs, { windowsHide: true });
+      await fs.rename(mp3TmpPath, outPath);
+      try {
+        await fs.unlink(rawTmpPath);
+      } catch {
+        // ignore
+      }
+      return outPath;
+    } catch (err) {
+      lastError = err;
+      for (const p of [rawTmpPath, mp3TmpPath]) {
+        try {
+          await fs.unlink(p);
+        } catch {
+          // ignore
+        }
+      }
+      if (attempt < retries) {
+        await new Promise((r) => setTimeout(r, 1200 * attempt));
+      }
+    }
+  }
+
+  throw new Error(`Gemini TTS 配音失敗（重試 ${retries} 次後）：${lastError?.message || lastError}`);
+}
+
+/**
+ * Synthesizes text to an MP3 file using Microsoft Edge TTS or Google Gemini TTS.
  */
 export async function synthesizeToFile({
   text,
@@ -97,8 +284,26 @@ export async function synthesizeToFile({
   rate = '+0%',
   volume = '+0%',
   pitch = '+0Hz',
+  ttsProvider = 'edge',
+  ttsModel = GEMINI_TTS_MODELS[0].id,
+  ttsStyle = DEFAULT_GEMINI_STYLE,
+  apiKey = '',
   retries = 3,
 }) {
+  if (ttsProvider === 'gemini') {
+    return synthesizeGeminiToFile({
+      text,
+      outPath,
+      voice,
+      ttsModel,
+      ttsStyle,
+      apiKey,
+      rate,
+      volume,
+      retries,
+    });
+  }
+
   const cleanText = sanitizeForTts(text);
   if (!cleanText) {
     throw new Error('逐字稿內容為空，無法生成語音');
@@ -182,6 +387,10 @@ export async function synthesizeSlides({
   rate = '+0%',
   volume = '+0%',
   pitch = '+0Hz',
+  ttsProvider = 'edge',
+  ttsModel = GEMINI_TTS_MODELS[0].id,
+  ttsStyle = DEFAULT_GEMINI_STYLE,
+  apiKey = '',
   force = false,
   onProgress = () => {},
 }) {
@@ -220,7 +429,16 @@ export async function synthesizeSlides({
       continue;
     }
 
-    const hash = computeTtsHash({ text, voice, rate, volume, pitch });
+    const hash = computeTtsHash({
+      text,
+      voice,
+      rate,
+      volume,
+      pitch,
+      ttsProvider,
+      ttsModel,
+      ttsStyle,
+    });
     const cacheKey = `slide-${numStr}`;
     let hit = false;
 
@@ -256,9 +474,15 @@ export async function synthesizeSlides({
         rate,
         volume,
         pitch,
+        ttsProvider,
+        ttsModel,
+        ttsStyle,
+        apiKey,
       });
       cache[cacheKey] = {
         hash,
+        ttsProvider,
+        ttsModel: ttsProvider === 'gemini' ? ttsModel : undefined,
         voice,
         rate: normalizeRate(rate),
         volume: normalizeVolume(volume),

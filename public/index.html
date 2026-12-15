@@ -78,8 +78,26 @@
         <h2>🎙️ 語音與轉檔設定</h2>
 
         <div class="field">
-          <label for="voiceSelect">台灣中文語音（免費 Edge TTS）</label>
+          <label for="ttsProviderSelect">配音引擎</label>
+          <select id="ttsProviderSelect" class="select-input">
+            <option value="gemini">Google Gemini TTS（3.8 Flash 自然講師口吻，推薦）</option>
+            <option value="edge">Microsoft Edge TTS（免費免金鑰）</option>
+          </select>
+        </div>
+
+        <div class="field" id="geminiModelWrap">
+          <label for="ttsModelSelect">Gemini 語音模型</label>
+          <select id="ttsModelSelect" class="select-input"></select>
+        </div>
+
+        <div class="field">
+          <label for="voiceSelect" id="voiceSelectLabel">語音角色</label>
           <select id="voiceSelect" class="select-input"></select>
+        </div>
+
+        <div class="field" id="geminiStyleWrap">
+          <label for="ttsStyleInput">語氣指示（選填，建議留空以免誤念）</label>
+          <textarea id="ttsStyleInput" rows="2" placeholder="預設留空最自然；如須微調停頓可直接在逐字稿內加標點或 <short pause>" style="width:100%; resize:vertical; font-size:12px; padding:8px; border-radius:8px; border:1px solid #334155; background:#0f172a; color:#f8fafc;"></textarea>
         </div>
 
         <div class="field">

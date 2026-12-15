@@ -1,6 +1,9 @@
 const state = {
   files: [],
   voices: [],
+  geminiVoices: [],
+  geminiTtsModels: [],
+  defaultGeminiStyle: '',
   aiMeta: { hasGeminiKey: false, hasOpenAiKey: false },
   currentFile: null,
   slides: [],
@@ -28,6 +31,12 @@ const els = {
   aiBaseUrlInput: document.getElementById('aiBaseUrlInput'),
   aiStyleSelect: document.getElementById('aiStyleSelect'),
   aiOnlyEmptyCheckbox: document.getElementById('aiOnlyEmptyCheckbox'),
+  ttsProviderSelect: document.getElementById('ttsProviderSelect'),
+  geminiModelWrap: document.getElementById('geminiModelWrap'),
+  ttsModelSelect: document.getElementById('ttsModelSelect'),
+  geminiStyleWrap: document.getElementById('geminiStyleWrap'),
+  ttsStyleInput: document.getElementById('ttsStyleInput'),
+  voiceSelectLabel: document.getElementById('voiceSelectLabel'),
   voiceSelect: document.getElementById('voiceSelect'),
   rateRange: document.getElementById('rateRange'),
   rateLabel: document.getElementById('rateLabel'),
@@ -62,10 +71,41 @@ function setStatus(text) {
   els.statusBadge.textContent = text;
 }
 
+function getGeminiApiKey() {
+  if (els.aiProviderSelect.value === 'gemini' && els.aiApiKeyInput.value.trim()) {
+    return els.aiApiKeyInput.value.trim();
+  }
+  return localStorage.getItem('pptx_ai_key_gemini') || '';
+}
+
+function syncTtsProviderUi(preferredVoice = null) {
+  const provider = els.ttsProviderSelect.value;
+  const isGemini = provider === 'gemini';
+  els.geminiModelWrap.hidden = !isGemini;
+  els.geminiStyleWrap.hidden = !isGemini;
+  els.voiceSelectLabel.textContent = isGemini
+    ? 'Gemini 語音角色（自動使用 .env 或上方 Gemini Key）'
+    : '台灣中文語音（免費 Edge TTS）';
+
+  const list = isGemini ? state.geminiVoices : state.voices;
+  els.voiceSelect.innerHTML = list
+    .map((v) => `<option value="${v.id}">${v.name}</option>`)
+    .join('');
+
+  if (preferredVoice && list.some((v) => v.id === preferredVoice)) {
+    els.voiceSelect.value = preferredVoice;
+  } else if (list.length > 0) {
+    els.voiceSelect.value = list[0].id;
+  }
+}
+
 function getSettings() {
   const rateNum = Number(els.rateRange.value);
   const rate = `${rateNum >= 0 ? '+' : ''}${rateNum}%`;
   return {
+    ttsProvider: els.ttsProviderSelect.value,
+    ttsModel: els.ttsModelSelect.value,
+    ttsStyle: els.ttsStyleInput.value.trim(),
     voice: els.voiceSelect.value,
     rate,
     volume: els.volumeInput.value.trim() || '+0%',
@@ -77,7 +117,16 @@ function getSettings() {
 
 function applySettings(settings) {
   if (!settings) return;
-  if (settings.voice) els.voiceSelect.value = settings.voice;
+  if (settings.ttsProvider) {
+    els.ttsProviderSelect.value = settings.ttsProvider;
+  }
+  if (settings.ttsModel) {
+    els.ttsModelSelect.value = settings.ttsModel;
+  }
+  if (settings.ttsStyle !== undefined) {
+    els.ttsStyleInput.value = settings.ttsStyle;
+  }
+  syncTtsProviderUi(settings.voice || null);
   if (settings.rate) {
     const num = parseInt(String(settings.rate).replace('%', ''), 10);
     if (!Number.isNaN(num)) {
@@ -277,6 +326,10 @@ async function previewSlideTts(slide, btn, btnStop) {
       body: JSON.stringify({
         file: state.currentFile,
         text,
+        ttsProvider: settings.ttsProvider,
+        ttsModel: settings.ttsModel,
+        ttsStyle: settings.ttsStyle,
+        apiKey: getGeminiApiKey(),
         voice: settings.voice,
         rate: settings.rate,
         volume: settings.volume,
@@ -307,12 +360,19 @@ async function loadFiles(selectRelPath = null) {
   const data = await res.json();
   state.files = data.files || [];
   state.voices = data.voices || [];
+  state.geminiVoices = data.geminiVoices || [];
+  state.geminiTtsModels = data.geminiTtsModels || [];
+  state.defaultGeminiStyle = data.defaultGeminiStyle || '';
   state.aiMeta = data.ai || { hasGeminiKey: false, hasOpenAiKey: false };
   syncAiProviderUi();
 
-  els.voiceSelect.innerHTML = state.voices
-    .map((v) => `<option value="${v.id}">${v.name}</option>`)
+  els.ttsModelSelect.innerHTML = state.geminiTtsModels
+    .map((m) => `<option value="${m.id}">${m.name}</option>`)
     .join('');
+  if (!els.ttsStyleInput.value.trim() && state.defaultGeminiStyle) {
+    els.ttsStyleInput.value = state.defaultGeminiStyle;
+  }
+  syncTtsProviderUi();
 
   els.fileSelect.innerHTML = '';
   if (state.files.length === 0) {
@@ -424,6 +484,7 @@ async function startRender() {
       body: JSON.stringify({
         file: state.currentFile,
         settings: getSettings(),
+        apiKey: getGeminiApiKey(),
         generateSrt: els.srtCheckbox.checked,
         force: els.forceRenderCheckbox.checked,
         slides: state.slides,
@@ -502,6 +563,8 @@ async function startRender() {
 }
 
 // Event bindings
+els.ttsProviderSelect.addEventListener('change', () => syncTtsProviderUi());
+
 els.rateRange.addEventListener('input', () => {
   const n = Number(els.rateRange.value);
   els.rateLabel.textContent = `${n >= 0 ? '+' : ''}${n}%`;

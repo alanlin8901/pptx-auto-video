@@ -9,7 +9,7 @@ import {
   loadTranscript,
 } from './lib/transcript.js';
 import { writeNotesToPptx } from './lib/pptx.js';
-import { TAIWAN_VOICES } from './lib/tts.js';
+import { GEMINI_TTS_MODELS, GEMINI_VOICES, TAIWAN_VOICES } from './lib/tts.js';
 import { getProjectWorkDir, runPipeline } from './lib/pipeline.js';
 import { exportSlides } from './lib/slides-export.js';
 import { draftSlideFromImage, resolveApiKey } from './lib/ai-draft.js';
@@ -61,7 +61,11 @@ PPTX Auto Video — 做好的 .pptx 上逐字稿 → AI 自動配音 → 轉檔 
   3. 一鍵配音並轉檔成 1080p MP4：
      npm.cmd run render -- <簡報.pptx> [選項]
        --transcript <路徑>    指定外部逐字稿檔（未指定時會自動偵測同目錄 .transcript.md/.json，否則讀取 PPT 備忘稿）
-       --voice <語音ID>       台灣語音（預設 zh-TW-HsiaoChenNeural）
+       --tts-provider <引擎>  edge（免費微軟，預設）或 gemini（Google Gemini 3.8 Flash TTS）
+       --tts-model <模型>     Gemini TTS 模型（預設 gemini-3.8-flash-tts）
+       --tts-style <語氣>     Gemini TTS 語氣指示（預設為自然台灣大學講師口吻）
+       --api-key <金鑰>       Gemini API Key（未填時自動讀取專案根目錄 .env 的 GEMINI_API_KEY）
+       --voice <語音ID>       台灣語音（Edge 預設 zh-TW-HsiaoChenNeural；Gemini 預設 Kore）
        --rate <語速>          例如 "+0%"、"-10%"、"+15%"（預設 "+0%"）
        --volume <音量>        例如 "+0%"、"+10%"（預設 "+0%"）
        --pad-start <秒>       每頁開頭緩衝停頓秒數（預設 0.3）
@@ -114,6 +118,14 @@ async function main() {
     console.log('\n內建免費微軟台灣中文語音（Microsoft Edge TTS）：\n');
     for (const v of TAIWAN_VOICES) {
       console.log(`  ${v.id.padEnd(26)} ${v.name}`);
+    }
+    console.log('\nGoogle Gemini TTS 模型（--tts-provider gemini）：\n');
+    for (const m of GEMINI_TTS_MODELS) {
+      console.log(`  ${m.id.padEnd(32)} ${m.name}`);
+    }
+    console.log('\nGoogle Gemini TTS 語音（--voice）：\n');
+    for (const v of GEMINI_VOICES) {
+      console.log(`  ${v.id.padEnd(14)} ${v.name}`);
     }
     console.log('');
     return;
@@ -244,6 +256,10 @@ async function main() {
       pptxPath,
       transcriptPath: typeof flags.transcript === 'string' ? flags.transcript : null,
       outputMp4: typeof flags.out === 'string' ? flags.out : null,
+      ttsProvider: typeof flags['tts-provider'] === 'string' ? flags['tts-provider'] : undefined,
+      ttsModel: typeof flags['tts-model'] === 'string' ? flags['tts-model'] : undefined,
+      ttsStyle: typeof flags['tts-style'] === 'string' ? flags['tts-style'] : undefined,
+      apiKey: typeof flags['api-key'] === 'string' ? flags['api-key'] : undefined,
       voice: typeof flags.voice === 'string' ? flags.voice : undefined,
       rate: typeof flags.rate === 'string' ? flags.rate : undefined,
       volume: typeof flags.volume === 'string' ? flags.volume : undefined,

@@ -10,7 +10,14 @@ import {
   formatTranscriptMarkdown,
   loadTranscript,
 } from './lib/transcript.js';
-import { TAIWAN_VOICES, computeTtsHash, synthesizeToFile } from './lib/tts.js';
+import {
+  DEFAULT_GEMINI_STYLE,
+  GEMINI_TTS_MODELS,
+  GEMINI_VOICES,
+  TAIWAN_VOICES,
+  computeTtsHash,
+  synthesizeToFile,
+} from './lib/tts.js';
 import { exportSlides } from './lib/slides-export.js';
 import { getProjectWorkDir, runPipeline } from './lib/pipeline.js';
 import { AI_PROVIDERS, draftSlideFromImage, resolveApiKey } from './lib/ai-draft.js';
@@ -153,6 +160,9 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         files,
         voices: TAIWAN_VOICES,
+        geminiVoices: GEMINI_VOICES,
+        geminiTtsModels: GEMINI_TTS_MODELS,
+        defaultGeminiStyle: DEFAULT_GEMINI_STYLE,
         defaults: DEFAULT_CONFIG,
         ai: {
           providers: AI_PROVIDERS,
@@ -390,10 +400,22 @@ const server = http.createServer(async (req, res) => {
       const text = String(body.text || '').trim();
       if (!text) return sendJson(res, 400, { error: '此頁逐字稿為空，無法試聽' });
 
-      const voice = body.voice || DEFAULT_CONFIG.voice;
+      const ttsProvider = body.ttsProvider === 'gemini' ? 'gemini' : 'edge';
+      const ttsModel = body.ttsModel || GEMINI_TTS_MODELS[0].id;
+      const ttsStyle = body.ttsStyle !== undefined ? body.ttsStyle : DEFAULT_GEMINI_STYLE;
+      const voice = body.voice || (ttsProvider === 'gemini' ? 'Kore' : DEFAULT_CONFIG.voice);
       const rate = body.rate || DEFAULT_CONFIG.rate;
       const volume = body.volume || DEFAULT_CONFIG.volume;
-      const hash = computeTtsHash({ text, voice, rate, volume });
+      const apiKey = body.apiKey || '';
+      const hash = computeTtsHash({
+        text,
+        voice,
+        rate,
+        volume,
+        ttsProvider,
+        ttsModel,
+        ttsStyle,
+      });
 
       const previewDir = path.join(dirs.workDir, 'previews');
       await fs.mkdir(previewDir, { recursive: true });
@@ -404,7 +426,17 @@ const server = http.createServer(async (req, res) => {
         const stat = await fs.stat(mp3Path);
         if (stat.size === 0) throw new Error('empty');
       } catch {
-        await synthesizeToFile({ text, outPath: mp3Path, voice, rate, volume });
+        await synthesizeToFile({
+          text,
+          outPath: mp3Path,
+          voice,
+          rate,
+          volume,
+          ttsProvider,
+          ttsModel,
+          ttsStyle,
+          apiKey,
+        });
       }
 
       return sendJson(res, 200, {
@@ -434,6 +466,10 @@ const server = http.createServer(async (req, res) => {
           pptxPath,
           slidesOverride: Array.isArray(body.slides) ? body.slides : null,
           outputRoot: OUTPUT_DIR,
+          ttsProvider: body.settings?.ttsProvider,
+          ttsModel: body.settings?.ttsModel,
+          ttsStyle: body.settings?.ttsStyle,
+          apiKey: body.apiKey || '',
           voice: body.settings?.voice,
           rate: body.settings?.rate,
           volume: body.settings?.volume,

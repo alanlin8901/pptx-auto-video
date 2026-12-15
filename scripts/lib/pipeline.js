@@ -36,6 +36,10 @@ export async function runPipeline({
   rate,
   volume,
   pitch,
+  ttsProvider,
+  ttsModel,
+  ttsStyle,
+  apiKey,
   padStart,
   padEnd,
   silentDuration,
@@ -65,7 +69,13 @@ export async function runPipeline({
     loaded = await loadTranscript(resolvedPptx, transcriptPath);
   }
 
-  const effectiveVoice = voice || loaded.settings.voice || DEFAULT_CONFIG.voice;
+  const effectiveTtsProvider = ttsProvider || loaded.settings.ttsProvider || 'edge';
+  const effectiveTtsModel = ttsModel || loaded.settings.ttsModel || 'gemini-3.8-flash-tts';
+  const effectiveTtsStyle = ttsStyle !== undefined ? ttsStyle : loaded.settings.ttsStyle;
+  const effectiveVoice =
+    voice ||
+    loaded.settings.voice ||
+    (effectiveTtsProvider === 'gemini' ? 'Kore' : DEFAULT_CONFIG.voice);
   const effectiveRate = rate || loaded.settings.rate || DEFAULT_CONFIG.rate;
   const effectiveVolume = volume || loaded.settings.volume || DEFAULT_CONFIG.volume;
   const effectivePitch = pitch || loaded.settings.pitch || '+0Hz';
@@ -111,7 +121,7 @@ export async function runPipeline({
     onProgress,
   });
 
-  // 3. Synthesize Edge TTS audio
+  // 3. Synthesize TTS audio (Edge TTS or Gemini TTS)
   const audioResults = await synthesizeSlides({
     slides: targetSlides,
     audioDir: dirs.audioDir,
@@ -120,6 +130,10 @@ export async function runPipeline({
     rate: effectiveRate,
     volume: effectiveVolume,
     pitch: effectivePitch,
+    ttsProvider: effectiveTtsProvider,
+    ttsModel: effectiveTtsModel,
+    ttsStyle: effectiveTtsStyle,
+    apiKey,
     force,
     onProgress,
   });
